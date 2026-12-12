@@ -21,3 +21,12 @@ Stack: eks-test
 StackStatus: CREATE_COMPLETE
 EksEnabled: false
 VpcId output: present and matched the existing foundation (ID omitted)
+
+## Cleanup verification
+GitHub Actions run: 48955710482
+Conclusion: success
+Post-cleanup stack status: CREATE_COMPLETE
+EksEnabled: false
+ClusterName output: absent
+Stack resources of type EKS Cluster, EKS Nodegroup, NAT Gateway, EIP: []
+VpcId output: unchanged (ID omitted)
