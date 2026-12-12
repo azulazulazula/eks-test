@@ -55,3 +55,12 @@ aws iam put-role-policy --role-name eks-test-cloudformation --policy-name EksLif
 ```
 
 Actions から **Run workflow** を選び、`ttl_hours`（既定 24 時間）を入力します。期限はスタック更新の開始時刻から計算します。クラスターとノードグループが `ACTIVE` になると、VPC ID、クラスター名、ノードグループ名、UTC の削除予定時刻が実行結果の Summary に出ます。期限削除が完了した後、同じワークフローを再実行できます。
+
+## GitHub Actions から EKS を削除
+
+[Delete EKS (Oregon)](../.github/workflows/eks-cleanup.yml) は CloudFormation を `EksEnabled=false` に更新し、EKS・ノード・NAT Gateway・EIP を削除します。更新完了後に、基盤の VPC ID が変わっていないことを確認します。
+
+- **定期実行**は毎時17分（UTC）です。期限切れの EKS を削除します。EventBridge Scheduler の期限削除を補助するためのチェックです。
+- **手動実行**は Actions の **Run workflow** から `main` を選びます。期限前でも EKS を削除します。必要なデータの退避と、クラスターから作成したロードバランサーやボリュームの整理を済ませてください。
+
+既存の GitHub Environment と OIDC ロールを使用します。基盤だけの状態では CloudFormation を更新せずに終了します。作成・削除が進行中の場合、定期実行は次回のチェックに回します。公開リポジトリでは60日間リポジトリの活動がないと GitHub の定期実行が自動停止します。[GitHub Actions の schedule 仕様](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
