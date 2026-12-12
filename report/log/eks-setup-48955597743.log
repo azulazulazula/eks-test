@@ -1,0 +1,23 @@
+# Public-safe investigation log
+Workflow run: 48955597743
+Job: 150572729704
+Region: us-west-2
+
+## GitHub Actions job log excerpt (UTC)
+2026-12-12T09:03:49.3390152Z   AWS_DEPLOY_ROLE_ARN: [REDACTED]
+2026-12-12T09:03:49.3391220Z   EKS_ADMIN_ROLE_ARN: [EMPTY]
+2026-12-12T09:03:49.3393364Z   AWS_CFN_SERVICE_ROLE_ARN: [REDACTED]
+2026-12-12T09:03:49.3512073Z ##[error]Set the AWS_DEPLOY_ROLE_ARN, AWS_CFN_SERVICE_ROLE_ARN, and AWS_EKS_ADMIN_ROLE_ARN secrets on the eks-test-oregon environment.
+2026-12-12T09:03:49.3523119Z ##[error]Process completed with exit code 1.
+
+## Job steps
+Validate role configuration: failure
+Check out the template: skipped
+Get short-lived AWS credentials: skipped
+Set up and verify EKS: skipped
+
+## AWS CLI readback before cleanup
+Stack: eks-test
+StackStatus: CREATE_COMPLETE
+EksEnabled: false
+VpcId output: present and matched the existing foundation (ID omitted)
