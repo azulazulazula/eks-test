@@ -365,6 +365,8 @@ Resources:
         -
           Ref: "PrivateSubnetB"
       AmiType: "AL2023_x86_64_STANDARD"
+      CapacityType: "ON_DEMAND"
+      DiskSize: 20
       InstanceTypes:
         -
           Ref: "NodeInstanceType"
@@ -493,6 +495,12 @@ Outputs:
     Condition: "RunEks"
     Value:
       Ref: "Cluster"
+  NodegroupName:
+    Condition: "RunEks"
+    Value:
+      Fn::GetAtt:
+        - "Nodes"
+        - "NodegroupName"
   ExpiresAtUtc:
     Condition: "RunEks"
     Value:

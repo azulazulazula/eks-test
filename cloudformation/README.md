@@ -36,3 +36,22 @@ Kubernetes API は既定でプライベートです。管理者は VPC に到達
 期限後は CloudFormation のイベントで更新完了を確認します。出力から `ClusterName` が消え、`VpcId` が初回と同じであれば基盤を再利用できます。Scheduler の成功は更新 API の受理を示すため、リソースの削除結果は CloudFormation で確認します。期限をまたぐ更新や直前の延長を避け、削除の完了後に次の有効化を行ってください。削除に失敗した場合はスタックイベントで原因を解消し、`EksEnabled=false` で更新します。
 
 再作成したクラスターに Kubernetes オブジェクトやボリュームのデータは引き継がれません。ロードバランサーや永続ボリュームを使う検証では、必要なデータを退避し、Service・Ingress・PVC などを期限前に整理してください。 [EKS クラスター削除の前提条件](https://docs.aws.amazon.com/eks/latest/userguide/delete-cluster.html)
+
+## GitHub Actions からオレゴンで EKS を起動
+
+[Set up EKS (Oregon)](../.github/workflows/eks-setup.yml) は既存の `eks-test` スタックを更新します。先に **Create EKS foundation (Oregon)** で基盤を作成してください。実行ブランチは `main`、GitHub Environment は `eks-test-oregon` です。
+
+- 基盤ワークフローの `AWS_DEPLOY_ROLE_ARN` と `AWS_CFN_SERVICE_ROLE_ARN` を再利用します。
+- 同じ Environment の Secrets に、Kubernetes 管理用の IAM ロール ARN を `AWS_EKS_ADMIN_ROLE_ARN` として追加します。
+- 基盤用権限に加えて、CloudFormation サービスロールに [EKS 用の追加ポリシー](eks-service-role-policy.json) を適用します。この例はオレゴンの `eks-test` スタック用です。`<AWS_ACCOUNT_ID>` をデプロイ先の12桁のアカウント ID に置き換え、IAM 管理者が既存ポリシーを維持したまま追加してください。
+
+管理者権限のある AWS プロファイルで、リポジトリのルートから実行します。
+
+```powershell
+$accountId = aws sts get-caller-identity --query Account --output text
+(Get-Content -Raw cloudformation/eks-service-role-policy.json).Replace('<AWS_ACCOUNT_ID>', $accountId) |
+    Set-Content -Encoding utf8NoBOM eks-service-role-policy.local.json
+aws iam put-role-policy --role-name eks-test-cloudformation --policy-name EksLifecycle --policy-document file://eks-service-role-policy.local.json
+```
+
+Actions から **Run workflow** を選び、`ttl_hours`（既定 24 時間）を入力します。期限はスタック更新の開始時刻から計算します。クラスターとノードグループが `ACTIVE` になると、VPC ID、クラスター名、ノードグループ名、UTC の削除予定時刻が実行結果の Summary に出ます。期限削除が完了した後、同じワークフローを再実行できます。

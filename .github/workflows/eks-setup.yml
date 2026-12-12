@@ -1,0 +1,118 @@
+name: Set up EKS (Oregon)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ttl_hours:
+        description: Hours until CloudFormation starts deleting EKS
+        required: true
+        type: number
+        default: 24
+
+permissions: {}
+
+concurrency:
+  group: eks-test-us-west-2
+  cancel-in-progress: false
+
+jobs:
+  setup-eks:
+    if: github.repository == 'azulazulazula/eks-test' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Create this environment with a main-only deployment branch rule.
+    environment: eks-test-oregon
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-west-2
+      STACK_NAME: eks-test
+      AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+      EKS_ADMIN_ROLE_ARN: ${{ secrets.AWS_EKS_ADMIN_ROLE_ARN }}
+      TTL_HOURS: ${{ inputs.ttl_hours }}
+      AWS_CFN_SERVICE_ROLE_ARN: ${{ secrets.AWS_CFN_SERVICE_ROLE_ARN }}
+    steps:
+      - name: Validate role configuration
+        shell: bash
+        run: |
+          if [[ -z "$AWS_DEPLOY_ROLE_ARN" || -z "$AWS_CFN_SERVICE_ROLE_ARN" || -z "$EKS_ADMIN_ROLE_ARN" ]]; then
+            echo "::error::Set the AWS_DEPLOY_ROLE_ARN, AWS_CFN_SERVICE_ROLE_ARN, and AWS_EKS_ADMIN_ROLE_ARN secrets on the eks-test-oregon environment."
+            exit 1
+          fi
+
+      - name: Check out the template
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Get short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: eks-setup-${{ github.run_id }}-${{ github.run_attempt }}
+
+
+      - name: Set up and verify EKS
+        shell: bash
+        run: |
+          if [[ ! "$TTL_HOURS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::ttl_hours must be a positive whole number."
+            exit 1
+          fi
+          if [[ ! "$EKS_ADMIN_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9+=,.@_/-]+$ ]]; then
+            echo "::error::AWS_EKS_ADMIN_ROLE_ARN must be an IAM role ARN."
+            exit 1
+          fi
+
+          stack=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --output json)
+          status=$(jq -r '.Stacks[0].StackStatus' <<< "$stack")
+          enabled=$(jq -r '.Stacks[0].Parameters[] | select(.ParameterKey == "EksEnabled") | .ParameterValue' <<< "$stack")
+          service_role=$(jq -r '.Stacks[0].RoleARN' <<< "$stack")
+          case "$status" in
+            CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE) ;;
+            *)
+              echo "::error::Stack is not ready for an update ($status)."
+              exit 1
+              ;;
+          esac
+          if [[ "$enabled" != false || "$service_role" != "$AWS_CFN_SERVICE_ROLE_ARN" ]]; then
+            echo "::error::Expected a foundation-only stack with the configured CloudFormation service role."
+            exit 1
+          fi
+
+          expires_at=$(date -u -d "+${TTL_HOURS} hours" '+%Y-%m-%dT%H:%M:%S')
+          parameters=$(jq -cn --arg expiry "$expires_at" --arg admin "$EKS_ADMIN_ROLE_ARN" '[
+            {ParameterKey:"EksEnabled",ParameterValue:"true"},
+            {ParameterKey:"ExpiresAtUtc",ParameterValue:$expiry},
+            {ParameterKey:"ClusterAdminArn",ParameterValue:$admin},
+            {ParameterKey:"AdminPublicCidr",UsePreviousValue:true},
+            {ParameterKey:"NodeInstanceType",UsePreviousValue:true},
+            {ParameterKey:"KubernetesVersion",UsePreviousValue:true}
+          ]')
+          stack_id=$(aws cloudformation update-stack \
+            --stack-name "$STACK_NAME" \
+            --template-body file://cloudformation/eks.yml \
+            --parameters "$parameters" \
+            --capabilities CAPABILITY_IAM \
+            --query StackId --output text)
+          aws cloudformation wait stack-update-complete --stack-name "$stack_id"
+
+          outputs=$(aws cloudformation describe-stacks --stack-name "$stack_id" \
+            --query 'Stacks[0].Outputs' --output json)
+          cluster=$(jq -er '.[] | select(.OutputKey == "ClusterName") | .OutputValue' <<< "$outputs")
+          nodes=$(jq -er '.[] | select(.OutputKey == "NodegroupName") | .OutputValue' <<< "$outputs")
+          vpc=$(jq -er '.[] | select(.OutputKey == "VpcId") | .OutputValue' <<< "$outputs")
+          cluster_status=$(aws eks describe-cluster --name "$cluster" --query cluster.status --output text)
+          nodes_status=$(aws eks describe-nodegroup --cluster-name "$cluster" --nodegroup-name "$nodes" \
+            --query nodegroup.status --output text)
+          if [[ "$cluster_status" != ACTIVE || "$nodes_status" != ACTIVE ]]; then
+            echo "::error::EKS cluster and node group must both be ACTIVE."
+            exit 1
+          fi
+          {
+            printf 'Region: %s\n\nVPC: %s\n\n' "$AWS_REGION" "$vpc"
+            printf 'EKS cluster: %s\n\nNode group: %s\n\n' "$cluster" "$nodes"
+            printf 'Deletion scheduled for: %s UTC\n' "$expires_at"
+          } >> "$GITHUB_STEP_SUMMARY"
