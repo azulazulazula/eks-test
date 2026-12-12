@@ -45,6 +45,8 @@ Kubernetes API は既定でプライベートです。管理者は VPC に到達
 - 同じ Environment の Secrets に、Kubernetes 管理用の IAM ロール ARN を `AWS_EKS_ADMIN_ROLE_ARN` として追加します。
 - 基盤用権限に加えて、CloudFormation サービスロールに [EKS 用の追加ポリシー](eks-service-role-policy.json) を適用します。この例はオレゴンの `eks-test` スタック用です。`<AWS_ACCOUNT_ID>` をデプロイ先の12桁のアカウント ID に置き換え、IAM 管理者が既存ポリシーを維持したまま追加してください。
 
+ノードグループ用のサービスリンクロールがないアカウントでは、IAM 管理者が `aws iam create-service-linked-role --aws-service-name eks-nodegroup.amazonaws.com` で `AWSServiceRoleForAmazonEKSNodegroup` を事前作成します。既存ロールがあるアカウントではそのロールを再利用できます。 [EKS ノードグループのサービスリンクロール](https://docs.aws.amazon.com/eks/latest/userguide/using-service-linked-roles-eks-nodegroups.html)
+
 管理者権限のある AWS プロファイルで、リポジトリのルートから実行します。
 
 ```powershell
