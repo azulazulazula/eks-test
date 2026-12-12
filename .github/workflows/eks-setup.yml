@@ -1,4 +1,4 @@
-name: Set up EKS (Oregon)
+name: EKSセットアップ
 
 on:
   workflow_dispatch:

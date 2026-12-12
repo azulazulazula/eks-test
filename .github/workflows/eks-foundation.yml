@@ -1,4 +1,4 @@
-name: Create EKS foundation (Oregon)
+name: EKS基盤構築
 
 on:
   workflow_dispatch:

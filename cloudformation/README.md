@@ -39,7 +39,7 @@ Kubernetes API は既定でプライベートです。管理者は VPC に到達
 
 ## GitHub Actions からオレゴンで EKS を起動
 
-[Set up EKS (Oregon)](../.github/workflows/eks-setup.yml) は既存の `eks-test` スタックを更新します。先に **Create EKS foundation (Oregon)** で基盤を作成してください。実行ブランチは `main`、GitHub Environment は `eks-test-oregon` です。
+[EKSセットアップ](../.github/workflows/eks-setup.yml) は既存の `eks-test` スタックを更新します。先に **EKS基盤構築** で基盤を作成してください。実行ブランチは `main`、GitHub Environment は `eks-test-oregon` です。
 
 - 基盤ワークフローの `AWS_DEPLOY_ROLE_ARN` と `AWS_CFN_SERVICE_ROLE_ARN` を再利用します。
 - 同じ Environment の Secrets に、Kubernetes 管理用の IAM ロール ARN を `AWS_EKS_ADMIN_ROLE_ARN` として追加します。
