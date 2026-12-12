@@ -22,14 +22,14 @@ jobs:
     env:
       AWS_REGION: us-west-2
       STACK_NAME: eks-test
-      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-      AWS_CFN_SERVICE_ROLE_ARN: ${{ vars.AWS_CFN_SERVICE_ROLE_ARN }}
+      AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+      AWS_CFN_SERVICE_ROLE_ARN: ${{ secrets.AWS_CFN_SERVICE_ROLE_ARN }}
     steps:
       - name: Validate role configuration
         shell: bash
         run: |
           if [[ -z "$AWS_DEPLOY_ROLE_ARN" || -z "$AWS_CFN_SERVICE_ROLE_ARN" ]]; then
-            echo "::error::Set AWS_DEPLOY_ROLE_ARN and AWS_CFN_SERVICE_ROLE_ARN on the eks-test-oregon environment."
+            echo "::error::Set the AWS_DEPLOY_ROLE_ARN and AWS_CFN_SERVICE_ROLE_ARN secrets on the eks-test-oregon environment."
             exit 1
           fi
 
