@@ -1,0 +1,83 @@
+name: Create EKS foundation (Oregon)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: eks-test-us-west-2
+  cancel-in-progress: false
+
+jobs:
+  create-foundation:
+    if: github.repository == 'azulazulazula/eks-test' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Create this environment with a main-only deployment branch rule.
+    environment: eks-test-oregon
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-west-2
+      STACK_NAME: eks-test
+      AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      AWS_CFN_SERVICE_ROLE_ARN: ${{ vars.AWS_CFN_SERVICE_ROLE_ARN }}
+    steps:
+      - name: Validate role configuration
+        shell: bash
+        run: |
+          if [[ -z "$AWS_DEPLOY_ROLE_ARN" || -z "$AWS_CFN_SERVICE_ROLE_ARN" ]]; then
+            echo "::error::Set AWS_DEPLOY_ROLE_ARN and AWS_CFN_SERVICE_ROLE_ARN on the eks-test-oregon environment."
+            exit 1
+          fi
+
+      - name: Check out the template
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Get short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: eks-foundation-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Create and verify the foundation
+        shell: bash
+        run: |
+          if response=$(aws cloudformation create-stack \
+            --stack-name "$STACK_NAME" \
+            --template-body file://cloudformation/eks.yml \
+            --parameters ParameterKey=EksEnabled,ParameterValue=false \
+            --capabilities CAPABILITY_IAM \
+            --role-arn "$AWS_CFN_SERVICE_ROLE_ARN" \
+            --query StackId --output text 2>&1); then
+            aws cloudformation wait stack-create-complete --stack-name "$response"
+          elif [[ "$response" == *"(AlreadyExistsException)"* ]]; then
+            status=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+              --query 'Stacks[0].StackStatus' --output text)
+            case "$status" in
+              CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE)
+                echo "Stack already exists ($status). Skipped creation."
+                ;;
+              *)
+                echo "::error::Stack already exists in state $status. Check the CloudFormation events."
+                exit 1
+                ;;
+            esac
+          else
+            printf '%s\n' "$response" >&2
+            exit 1
+          fi
+
+          vpc_id=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query "Stacks[0].Outputs[?OutputKey=='VpcId'].OutputValue | [0]" --output text)
+          if [[ -z "$vpc_id" || "$vpc_id" == None ]]; then
+            echo "::error::The stack does not expose the expected VpcId output."
+            exit 1
+          fi
+          printf 'Foundation ready in %s (stack %s, VPC %s).\n' \
+            "$AWS_REGION" "$STACK_NAME" "$vpc_id" >> "$GITHUB_STEP_SUMMARY"
