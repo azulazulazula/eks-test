@@ -285,9 +285,11 @@ Resources:
     Type: "AWS::EKS::Cluster"
     Metadata:
       com.aws.cloudformation.Context:
-        why: "Recreate a fresh control plane for each test window."
+        why: "Recreate a fresh control plane with a name in the CloudFormation service role's IAM scope."
     Condition: "RunEks"
     Properties:
+      Name:
+        Fn::Sub: "${AWS::StackName}-cluster"
       RoleArn:
         Fn::GetAtt:
           - "ClusterRole"
