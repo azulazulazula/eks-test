@@ -1,0 +1,499 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "Reusable network with an expiring Amazon EKS test cluster managed by CloudFormation."
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: "aws-cloudformation@3"
+Parameters:
+  EksEnabled:
+    Type: "String"
+    Description: "Set true to create or redeploy EKS."
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+  ExpiresAtUtc:
+    Type: "String"
+    Description: "Future UTC timestamp for teardown, yyyy-MM-ddTHH:mm:ss without Z."
+    Default: ""
+    AllowedPattern: "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+  ClusterAdminArn:
+    Type: "String"
+    Description: "IAM role ARN for Kubernetes administration, not an STS session ARN."
+    Default: ""
+    AllowedPattern: "^$|^arn:[a-z0-9-]+:iam::[0-9]{12}:role/.+$"
+  AdminPublicCidr:
+    Type: "String"
+    Description: "Optional IPv4 CIDR for public Kubernetes API access. Empty keeps it private."
+    Default: ""
+    AllowedPattern: "^$|^(?!0\\.0\\.0\\.0/0$)[0-9.]+/([1-9]|[12][0-9]|3[0-2])$"
+  NodeInstanceType:
+    Type: "String"
+    Description: "x86_64 EC2 instance type for the managed node group."
+    Default: "t3.medium"
+  KubernetesVersion:
+    Type: "String"
+    Description: "Optional EKS Kubernetes version. Empty uses the EKS service default."
+    Default: ""
+    AllowedPattern: "^$|^1\\.[0-9]+$"
+Rules:
+  RequireActiveSettings:
+    RuleCondition:
+      Fn::Equals:
+        -
+          Ref: "EksEnabled"
+        - "true"
+    Assertions:
+      -
+        Assert:
+          Fn::Not:
+            -
+              Fn::Equals:
+                -
+                  Ref: "ExpiresAtUtc"
+                - ""
+        AssertDescription: "ExpiresAtUtc is required when EKS is enabled."
+      -
+        Assert:
+          Fn::Not:
+            -
+              Fn::Equals:
+                -
+                  Ref: "ClusterAdminArn"
+                - ""
+        AssertDescription: "ClusterAdminArn is required when EKS is enabled."
+Conditions:
+  RunEks:
+    Fn::Equals:
+      -
+        Ref: "EksEnabled"
+      - "true"
+  PublicApi:
+    Fn::Not:
+      -
+        Fn::Equals:
+          -
+            Ref: "AdminPublicCidr"
+          - ""
+  PinnedVersion:
+    Fn::Not:
+      -
+        Fn::Equals:
+          -
+            Ref: "KubernetesVersion"
+          - ""
+Resources:
+  Vpc:
+    Type: "AWS::EC2::VPC"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Stable network used by every cluster incarnation."
+    Properties:
+      CidrBlock: "10.42.0.0/16"
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+  InternetGateway:
+    Type: "AWS::EC2::InternetGateway"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Internet egress for the NAT subnet."
+    Properties: {}
+  InternetAttachment:
+    Type: "AWS::EC2::VPCGatewayAttachment"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Attach the reusable internet gateway to the VPC."
+    Properties:
+      VpcId:
+        Ref: "Vpc"
+      InternetGatewayId:
+        Ref: "InternetGateway"
+  NatSubnet:
+    Type: "AWS::EC2::Subnet"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Holds the NAT gateway while EKS is running."
+    Properties:
+      VpcId:
+        Ref: "Vpc"
+      AvailabilityZone:
+        Fn::Select:
+          - 0
+          -
+            Fn::GetAZs: ""
+      CidrBlock: "10.42.0.0/24"
+  PublicRoutes:
+    Type: "AWS::EC2::RouteTable"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Route table for NAT internet access."
+    Properties:
+      VpcId:
+        Ref: "Vpc"
+  PublicDefault:
+    Type: "AWS::EC2::Route"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Connect the NAT subnet to the internet gateway."
+    DependsOn: "InternetAttachment"
+    Properties:
+      RouteTableId:
+        Ref: "PublicRoutes"
+      DestinationCidrBlock: "0.0.0.0/0"
+      GatewayId:
+        Ref: "InternetGateway"
+  PublicAssociation:
+    Type: "AWS::EC2::SubnetRouteTableAssociation"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Apply the public route table to the NAT subnet."
+    Properties:
+      SubnetId:
+        Ref: "NatSubnet"
+      RouteTableId:
+        Ref: "PublicRoutes"
+  PrivateSubnetA:
+    Type: "AWS::EC2::Subnet"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "First AZ for EKS nodes and control-plane interfaces."
+    Properties:
+      VpcId:
+        Ref: "Vpc"
+      AvailabilityZone:
+        Fn::Select:
+          - 0
+          -
+            Fn::GetAZs: ""
+      CidrBlock: "10.42.16.0/20"
+  PrivateSubnetB:
+    Type: "AWS::EC2::Subnet"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Second AZ for EKS nodes and control-plane interfaces."
+    Properties:
+      VpcId:
+        Ref: "Vpc"
+      AvailabilityZone:
+        Fn::Select:
+          - 1
+          -
+            Fn::GetAZs: ""
+      CidrBlock: "10.42.32.0/20"
+  PrivateRoutes:
+    Type: "AWS::EC2::RouteTable"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Stable routing for both private subnets."
+    Properties:
+      VpcId:
+        Ref: "Vpc"
+  PrivateAssociationA:
+    Type: "AWS::EC2::SubnetRouteTableAssociation"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Apply private routing before nodes launch."
+    Properties:
+      SubnetId:
+        Ref: "PrivateSubnetA"
+      RouteTableId:
+        Ref: "PrivateRoutes"
+  PrivateAssociationB:
+    Type: "AWS::EC2::SubnetRouteTableAssociation"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Apply private routing before nodes launch."
+    Properties:
+      SubnetId:
+        Ref: "PrivateSubnetB"
+      RouteTableId:
+        Ref: "PrivateRoutes"
+  NatIp:
+    Type: "AWS::EC2::EIP"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Release the NAT public IPv4 address at expiry."
+    Condition: "RunEks"
+    Properties:
+      Domain: "vpc"
+  Nat:
+    Type: "AWS::EC2::NatGateway"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "One NAT gateway for temporary test nodes in both AZs."
+    Condition: "RunEks"
+    DependsOn:
+      - "PublicDefault"
+      - "PublicAssociation"
+    Properties:
+      SubnetId:
+        Ref: "NatSubnet"
+      AllocationId:
+        Fn::GetAtt:
+          - "NatIp"
+          - "AllocationId"
+  PrivateDefault:
+    Type: "AWS::EC2::Route"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Remove internet egress from private subnets after node teardown."
+    Condition: "RunEks"
+    Properties:
+      RouteTableId:
+        Ref: "PrivateRoutes"
+      DestinationCidrBlock: "0.0.0.0/0"
+      NatGatewayId:
+        Ref: "Nat"
+  ClusterRole:
+    Type: "AWS::IAM::Role"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Allow EKS to manage control-plane dependencies."
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          -
+            Effect: "Allow"
+            Principal:
+              Service: "eks.amazonaws.com"
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        -
+          Fn::Sub: "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSClusterPolicy"
+  NodeRole:
+    Type: "AWS::IAM::Role"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Reuse the role for test nodes and their VPC CNI."
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          -
+            Effect: "Allow"
+            Principal:
+              Service: "ec2.amazonaws.com"
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        -
+          Fn::Sub: "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSWorkerNodePolicy"
+        -
+          Fn::Sub: "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly"
+        -
+          Fn::Sub: "arn:${AWS::Partition}:iam::aws:policy/AmazonEKS_CNI_Policy"
+  Cluster:
+    Type: "AWS::EKS::Cluster"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Recreate a fresh control plane for each test window."
+    Condition: "RunEks"
+    Properties:
+      RoleArn:
+        Fn::GetAtt:
+          - "ClusterRole"
+          - "Arn"
+      Version:
+        Fn::If:
+          - "PinnedVersion"
+          -
+            Ref: "KubernetesVersion"
+          -
+            Ref: "AWS::NoValue"
+      AccessConfig:
+        AuthenticationMode: "API"
+        BootstrapClusterCreatorAdminPermissions: false
+      ResourcesVpcConfig:
+        SubnetIds:
+          -
+            Ref: "PrivateSubnetA"
+          -
+            Ref: "PrivateSubnetB"
+        EndpointPrivateAccess: true
+        EndpointPublicAccess:
+          Fn::If:
+            - "PublicApi"
+            - true
+            - false
+        PublicAccessCidrs:
+          Fn::If:
+            - "PublicApi"
+            -
+              -
+                Ref: "AdminPublicCidr"
+            -
+              Ref: "AWS::NoValue"
+      UpgradePolicy:
+        SupportType: "STANDARD"
+  ClusterAdmin:
+    Type: "AWS::EKS::AccessEntry"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Grant Kubernetes administration to the explicitly supplied IAM role."
+    Condition: "RunEks"
+    Properties:
+      ClusterName:
+        Ref: "Cluster"
+      PrincipalArn:
+        Ref: "ClusterAdminArn"
+      Type: "STANDARD"
+      AccessPolicies:
+        -
+          PolicyArn:
+            Fn::Sub: "arn:${AWS::Partition}:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+          AccessScope:
+            Type: "cluster"
+  Nodes:
+    Type: "AWS::EKS::Nodegroup"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Remove nodes before the cluster and private subnet egress."
+    Condition: "RunEks"
+    DependsOn:
+      - "PrivateDefault"
+      - "PrivateAssociationA"
+      - "PrivateAssociationB"
+    Properties:
+      ClusterName:
+        Ref: "Cluster"
+      NodeRole:
+        Fn::GetAtt:
+          - "NodeRole"
+          - "Arn"
+      Subnets:
+        -
+          Ref: "PrivateSubnetA"
+        -
+          Ref: "PrivateSubnetB"
+      AmiType: "AL2023_x86_64_STANDARD"
+      InstanceTypes:
+        -
+          Ref: "NodeInstanceType"
+      ScalingConfig:
+        MinSize: 1
+        DesiredSize: 1
+        MaxSize: 2
+  ExpiryGroup:
+    Type: "AWS::Scheduler::ScheduleGroup"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Scope the Scheduler role trust to the schedules in this stack."
+    Properties: {}
+  ExpiryRole:
+    Type: "AWS::IAM::Role"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Allow Scheduler to update only this stack using its associated CloudFormation service role."
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          -
+            Effect: "Allow"
+            Principal:
+              Service: "scheduler.amazonaws.com"
+            Action: "sts:AssumeRole"
+            Condition:
+              StringEquals:
+                aws:SourceAccount:
+                  Ref: "AWS::AccountId"
+              ArnEquals:
+                aws:SourceArn:
+                  Fn::GetAtt:
+                    - "ExpiryGroup"
+                    - "Arn"
+      Policies:
+        -
+          PolicyName: "ExpireEks"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              -
+                Effect: "Allow"
+                Action: "cloudformation:UpdateStack"
+                Resource:
+                  Ref: "AWS::StackId"
+  Expiry:
+    Type: "AWS::Scheduler::Schedule"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Flip EksEnabled to false through CloudFormation at the supplied UTC deadline."
+    Condition: "RunEks"
+    DependsOn:
+      - "Nodes"
+      - "ClusterAdmin"
+    Properties:
+      GroupName:
+        Ref: "ExpiryGroup"
+      ScheduleExpression:
+        Fn::Sub: "at(${ExpiresAtUtc})"
+      ScheduleExpressionTimezone: "UTC"
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      Target:
+        Arn:
+          Fn::Sub: "arn:${AWS::Partition}:scheduler:::aws-sdk:cloudformation:updateStack"
+        RoleArn:
+          Fn::GetAtt:
+            - "ExpiryRole"
+            - "Arn"
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 86400
+          MaximumRetryAttempts: 10
+        Input:
+          Fn::Sub:
+            - |-
+              {
+                "StackName": "${AWS::StackId}",
+                "UsePreviousTemplate": true,
+                "Capabilities": [
+                  "CAPABILITY_IAM"
+                ],
+                "Parameters": [
+                  {
+                    "ParameterKey": "EksEnabled",
+                    "ParameterValue": "false"
+                  },
+                  {
+                    "ParameterKey": "ExpiresAtUtc",
+                    "UsePreviousValue": true
+                  },
+                  {
+                    "ParameterKey": "ClusterAdminArn",
+                    "UsePreviousValue": true
+                  },
+                  {
+                    "ParameterKey": "AdminPublicCidr",
+                    "UsePreviousValue": true
+                  },
+                  {
+                    "ParameterKey": "NodeInstanceType",
+                    "UsePreviousValue": true
+                  },
+                  {
+                    "ParameterKey": "KubernetesVersion",
+                    "UsePreviousValue": true
+                  }
+                ],
+                "ClientRequestToken": "expire-${ExpiryToken}"
+              }
+            -
+              ExpiryToken:
+                Fn::Join:
+                  - "-"
+                  -
+                    Fn::Split:
+                      - ":"
+                      -
+                        Ref: "ExpiresAtUtc"
+Outputs:
+  VpcId:
+    Value:
+      Ref: "Vpc"
+  ClusterName:
+    Condition: "RunEks"
+    Value:
+      Ref: "Cluster"
+  ExpiresAtUtc:
+    Condition: "RunEks"
+    Value:
+      Ref: "ExpiresAtUtc"
