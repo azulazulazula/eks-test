@@ -58,7 +58,7 @@ Actions から **Run workflow** を選び、`ttl_hours`（既定 24 時間）を
 
 ## GitHub Actions から EKS を削除
 
-[Delete EKS (Oregon)](../.github/workflows/eks-cleanup.yml) は CloudFormation を `EksEnabled=false` に更新し、EKS・ノード・NAT Gateway・EIP を削除します。更新完了後に、基盤の VPC ID が変わっていないことを確認します。
+[EKS削除](../.github/workflows/eks-cleanup.yml) は CloudFormation を `EksEnabled=false` に更新し、EKS・ノード・NAT Gateway・EIP を削除します。更新完了後に、基盤の VPC ID が変わっていないことを確認します。
 
 - **定期実行**は毎時17分（UTC）です。期限切れの EKS を削除します。EventBridge Scheduler の期限削除を補助するためのチェックです。
 - **手動実行**は Actions の **Run workflow** から `main` を選びます。期限前でも EKS を削除します。必要なデータの退避と、クラスターから作成したロードバランサーやボリュームの整理を済ませてください。

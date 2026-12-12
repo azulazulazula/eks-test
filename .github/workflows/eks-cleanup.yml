@@ -1,4 +1,4 @@
-name: Delete EKS (Oregon)
+name: EKS削除
 
 on:
   schedule:
